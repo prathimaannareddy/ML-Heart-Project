@@ -9,6 +9,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 import streamlit as st
 import numpy as np
 import pandas as pd
+import os
 import urllib.request
 import warnings
 warnings.filterwarnings('ignore')
@@ -141,8 +142,9 @@ st.markdown("""
 def load_and_train():
     # Download dataset
     url = "https://raw.githubusercontent.com/sharmaroshan/Heart-UCI-Dataset/master/heart.csv"
-    urllib.request.urlretrieve(url, "heart.csv")
-    df = pd.read_csv("heart.csv")
+    if not os.path.exists("heart.csv"):
+        urllib.request.urlretrieve(url, "heart.csv")
+    df = pd.read_csv("heart.csv", encoding="utf-8-sig")
 
     # Preprocessing
     df.fillna(df.median(numeric_only=True), inplace=True)

@@ -1,60 +1,25 @@
 # ============================================================
 #  HEART DISEASE PREDICTION USING MACHINE LEARNING
 #  Course: DSE2220 | Manipal University Jaipur | Jan-May 2026
-#  Dataset: UCI Heart Disease Dataset (Kaggle)
+#  Dataset: UCI Heart Disease Dataset (303 patients, 13 features)
 # ============================================================
-# Run this file in Jupyter Notebook or any Python IDE.
-# Dataset download: https://www.kaggle.com/datasets/ronitf/heart-disease-uci
-# Save the CSV as 'heart.csv' in the same folder as this file.
+#  Run:  python heart_disease_prediction.py
+#  Uses heart.csv from this folder (downloads it if missing).
 # ============================================================
 
 
 # ─────────────────────────────────────────────────────────────
 # SECTION 1: IMPORT LIBRARIES
 # ─────────────────────────────────────────────────────────────
+import os
 import sys
-sys.stdout.reconfigure(encoding='utf-8')
-
-# ============================================================
-#  HEART DISEASE PREDICTION USING MACHINE LEARNING
-#  Course: DSE2220 | Manipal University Jaipur | Jan-May 2026
-# ============================================================
-
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
-import warnings
 import urllib.request
-warnings.filterwarnings('ignore')
+import warnings
 
-from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import train_test_split, GridSearchCV, cross_val_score, StratifiedKFold
-from sklearn.linear_model import LogisticRegression
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.svm import SVC
-from sklearn.metrics import (
-    accuracy_score, precision_score, recall_score,
-    f1_score, roc_auc_score, roc_curve,
-    confusion_matrix, classification_report
-)
-
-print("=" * 60)
-print("  HEART DISEASE PREDICTION -- ML PROJECT")
-print("=" * 60)
-print("All libraries imported successfully.\n")
-import sys
-sys.stdout.reconfigure(encoding='utf-8')
-
-import numpy as np
-import pandas as pd
-...
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
-import warnings
-warnings.filterwarnings('ignore')
 
 # Preprocessing
 from sklearn.preprocessing import StandardScaler
@@ -72,6 +37,10 @@ from sklearn.metrics import (
     confusion_matrix, classification_report
 )
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+warnings.filterwarnings("ignore")
+
 print("=" * 60)
 print("  HEART DISEASE PREDICTION — ML PROJECT")
 print("=" * 60)
@@ -82,11 +51,12 @@ print("All libraries imported successfully.\n")
 # SECTION 2: LOAD DATASET
 # ─────────────────────────────────────────────────────────────
 
-import urllib.request
-url = "https://raw.githubusercontent.com/sharmaroshan/Heart-UCI-Dataset/master/heart.csv"
-urllib.request.urlretrieve(url, "heart.csv")
-df = pd.read_csv('heart.csv')
-print("Dataset downloaded and loaded successfully!")
+DATA_URL = "https://raw.githubusercontent.com/sharmaroshan/Heart-UCI-Dataset/master/heart.csv"
+if not os.path.exists("heart.csv"):
+    print("heart.csv not found, downloading it...")
+    urllib.request.urlretrieve(DATA_URL, "heart.csv")
+df = pd.read_csv("heart.csv", encoding="utf-8-sig")
+print("Dataset loaded successfully!")
 
 print("── DATASET LOADED ──────────────────────────────────────")
 print(f"Shape        : {df.shape[0]} rows × {df.shape[1]} columns")
@@ -531,6 +501,11 @@ print("=" * 60)
 
 best_model_name = max(results, key=lambda m: results[m]['ROC-AUC'])
 best = results[best_model_name]
+most_accurate = max(results, key=lambda m: results[m]['Accuracy'])
+top_features_text = "\n".join(
+    f"    {i}. {row.Feature:<12} ({row.Importance:.3f})"
+    for i, row in enumerate(fi_df.head(5).itertuples(), start=1)
+)
 
 print(f"""
   Dataset   : UCI Heart Disease Dataset (n=303, 13 features)
@@ -546,11 +521,7 @@ print(f"""
   └──────────────────────────────────────────────────────┘
 
   Top Features (Random Forest):
-    1. cp       — Chest pain type          (0.148)
-    2. thalach  — Max heart rate           (0.135)
-    3. oldpeak  — ST depression            (0.129)
-    4. ca       — No. of major vessels     (0.117)
-    5. thal     — Thalassemia type         (0.112)
+{top_features_text}
 
   Plots saved:
     plot_01_target_distribution.png
@@ -564,9 +535,9 @@ print(f"""
     plot_09_performance_comparison.png
 
   Recommendation:
-    Random Forest is the recommended model for deployment due
-    to its highest accuracy and ROC-AUC, and its built-in
-    feature importance for clinical interpretability.
+    {best_model_name} has the highest ROC-AUC ({best['ROC-AUC']:.4f}),
+    so it ranks patients by risk most reliably.
+    {most_accurate} has the highest accuracy ({results[most_accurate]['Accuracy']*100:.2f}%).
 """)
 
 print("=" * 60)
