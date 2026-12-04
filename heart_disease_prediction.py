@@ -23,6 +23,7 @@ import seaborn as sns
 
 # Preprocessing
 from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
 from sklearn.model_selection import train_test_split, GridSearchCV, cross_val_score, StratifiedKFold
 
 # Models
@@ -131,7 +132,9 @@ print("Saved: plot_03_correlation_heatmap.png")
 plt.figure(figsize=(8, 4))
 sns.countplot(x='cp', hue='target', data=df, palette=['#00B4D8', '#E63946'])
 plt.title('Chest Pain Type vs Heart Disease', fontsize=14, fontweight='bold')
-plt.xlabel('Chest Pain Type (0=Typical, 1=Atypical, 2=Non-anginal, 3=Asymptomatic)')
+# Note: this Kaggle copy re-codes cp as 0-3 (the original UCI file uses 1-4),
+# so we show the raw codes instead of guessing clinical names.
+plt.xlabel('Chest Pain Type (cp code 0-3)')
 plt.ylabel('Count')
 plt.legend(['No Disease', 'Disease'])
 plt.tight_layout()
@@ -157,6 +160,12 @@ print("Saved: plot_05_thalach_boxplot.png\n")
 # ─────────────────────────────────────────────────────────────
 
 print("── PREPROCESSING ───────────────────────────────────────")
+
+# Step 0: Remove exact duplicate rows (the same patient twice would let one
+# copy sit in train and the other in test)
+dupes = df.duplicated().sum()
+df = df.drop_duplicates().reset_index(drop=True)
+print(f"Duplicate rows removed: {dupes}  →  {len(df)} patients remain")
 
 # Step 1: Handle missing values (median imputation)
 missing_before = df.isnull().sum().sum()
@@ -185,13 +194,16 @@ print(f"Test  set : {X_test.shape[0]} samples")
 print(f"Train class dist: {y_train.value_counts().to_dict()}")
 print(f"Test  class dist: {y_test.value_counts().to_dict()}")
 
-# Step 5: Feature scaling (StandardScaler)
-scaler = StandardScaler()
-X_train_scaled = scaler.fit_transform(X_train)
-X_test_scaled  = scaler.transform(X_test)
-print("\nFeature scaling applied (StandardScaler).")
-print(f"Train mean ≈ {X_train_scaled.mean():.4f}  (should be ~0)")
-print(f"Train std  ≈ {X_train_scaled.std():.4f}  (should be ~1)\n")
+# Step 5: Feature scaling lives INSIDE each model's Pipeline.
+# Why: if we scaled the whole training set first, every cross-validation
+# fold's validation part would already have been used to compute the mean
+# and std — a small data leak. A Pipeline re-fits the scaler on the training
+# part of each fold only.
+def make_pipeline(model):
+    return Pipeline([('scaler', StandardScaler()), ('model', model)])
+
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+print("\nScaling: StandardScaler inside a Pipeline (fit on training folds only).\n")
 
 
 # ─────────────────────────────────────────────────────────────
@@ -200,60 +212,46 @@ print(f"Train std  ≈ {X_train_scaled.std():.4f}  (should be ~1)\n")
 
 print("── MODEL TRAINING ──────────────────────────────────────")
 
-# ── Model 1: Logistic Regression ─────────────────────────────
+# ── Model 1: Logistic Regression (no tuning: our interpretable baseline) ──
 print("\n[1/3] Training Logistic Regression...")
-lr_model = LogisticRegression(C=1.0, penalty='l2', solver='lbfgs',
-                               max_iter=1000, random_state=42)
-lr_model.fit(X_train_scaled, y_train)
+lr_model = make_pipeline(LogisticRegression(C=1.0, penalty='l2', solver='lbfgs',
+                                            max_iter=1000, random_state=42))
+lr_model.fit(X_train, y_train)
 print("      Done.")
-
-# ── Model 2: Random Forest ────────────────────────────────────
-print("[2/3] Training Random Forest...")
-rf_model = RandomForestClassifier(n_estimators=100, max_depth=None,
-                                   min_samples_split=2, random_state=42)
-rf_model.fit(X_train_scaled, y_train)
-print("      Done.")
-
-# ── Model 3: SVM with RBF Kernel ─────────────────────────────
-print("[3/3] Training SVM (RBF Kernel)...")
-svm_model = SVC(kernel='rbf', C=1.0, gamma='scale',
-                probability=True, random_state=42)
-svm_model.fit(X_train_scaled, y_train)
-print("      Done.\n")
 
 
 # ─────────────────────────────────────────────────────────────
 # SECTION 6: HYPERPARAMETER TUNING (Grid Search CV)
 # ─────────────────────────────────────────────────────────────
 
-print("── HYPERPARAMETER TUNING (Grid Search + 5-Fold CV) ────")
+print("── HYPERPARAMETER TUNING (Grid Search + 5-Fold Stratified CV) ──")
 
-# Tune Random Forest
-print("\nTuning Random Forest...")
+# ── Model 2: Random Forest ────────────────────────────────────
+print("\n[2/3] Tuning Random Forest...")
 rf_param_grid = {
-    'n_estimators': [50, 100, 200],
-    'max_depth':    [None, 5, 10],
+    'model__n_estimators': [50, 100, 200],
+    'model__max_depth':    [None, 5, 10],
 }
 rf_grid = GridSearchCV(
-    RandomForestClassifier(random_state=42),
-    rf_param_grid, cv=5, scoring='accuracy', n_jobs=-1
+    make_pipeline(RandomForestClassifier(random_state=42)),
+    rf_param_grid, cv=cv, scoring='accuracy', n_jobs=-1
 )
-rf_grid.fit(X_train_scaled, y_train)
+rf_grid.fit(X_train, y_train)
 best_rf = rf_grid.best_estimator_
 print(f"  Best RF params : {rf_grid.best_params_}")
 print(f"  Best CV score  : {rf_grid.best_score_:.4f}")
 
-# Tune SVM
-print("\nTuning SVM...")
+# ── Model 3: SVM with RBF Kernel ─────────────────────────────
+print("\n[3/3] Tuning SVM (RBF Kernel)...")
 svm_param_grid = {
-    'C':     [0.1, 1.0, 10.0],
-    'gamma': ['scale', 'auto'],
+    'model__C':     [0.1, 1.0, 10.0],
+    'model__gamma': ['scale', 'auto'],
 }
 svm_grid = GridSearchCV(
-    SVC(kernel='rbf', probability=True, random_state=42),
-    svm_param_grid, cv=5, scoring='accuracy', n_jobs=-1
+    make_pipeline(SVC(kernel='rbf', probability=True, random_state=42)),
+    svm_param_grid, cv=cv, scoring='accuracy', n_jobs=-1
 )
-svm_grid.fit(X_train_scaled, y_train)
+svm_grid.fit(X_train, y_train)
 best_svm = svm_grid.best_estimator_
 print(f"  Best SVM params: {svm_grid.best_params_}")
 print(f"  Best CV score  : {svm_grid.best_score_:.4f}\n")
@@ -274,8 +272,8 @@ models = {
 results = {}
 
 for name, model in models.items():
-    y_pred = model.predict(X_test_scaled)
-    y_prob = model.predict_proba(X_test_scaled)[:, 1]
+    y_pred = model.predict(X_test)
+    y_prob = model.predict_proba(X_test)[:, 1]
 
     acc  = accuracy_score(y_test, y_pred)
     prec = precision_score(y_test, y_pred)
@@ -374,7 +372,7 @@ print("Saved: plot_07_roc_curves.png\n")
 print("── FEATURE IMPORTANCE (Random Forest) ──────────────────")
 
 feature_names = X.columns.tolist()
-importances   = best_rf.feature_importances_
+importances   = best_rf.named_steps['model'].feature_importances_
 indices       = np.argsort(importances)[::-1]
 
 fi_df = pd.DataFrame({
@@ -402,20 +400,30 @@ plt.savefig('plot_08_feature_importance.png', dpi=150)
 plt.show()
 print("Saved: plot_08_feature_importance.png\n")
 
+# ── Logistic Regression coefficients: the interpretable view ──
+# Features are standardised, so each coefficient is the change in log-odds
+# for a one-standard-deviation increase. exp(coef) is the odds ratio.
+print("── LOGISTIC REGRESSION: ODDS RATIOS (per 1 SD) ─────────")
+coefs = pd.Series(lr_model.named_steps['model'].coef_[0], index=feature_names)
+odds = pd.DataFrame({'Coefficient': coefs, 'Odds Ratio': np.exp(coefs)})
+odds = odds.reindex(coefs.abs().sort_values(ascending=False).index)
+print(odds.head(10).round(3).to_string())
+print("  Odds ratio > 1 → raises predicted risk;  < 1 → lowers it.\n")
+
 
 # ─────────────────────────────────────────────────────────────
 # SECTION 11: CROSS-VALIDATION SCORES
 # ─────────────────────────────────────────────────────────────
 
-print("── CROSS-VALIDATION (5-Fold Stratified) ───────────────")
+print("── CROSS-VALIDATION (5-Fold Stratified, on the training set) ──")
 
-cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-
+cv_results = {}
 for name, model in models.items():
-    cv_scores = cross_val_score(model, X_train_scaled, y_train,
+    cv_scores = cross_val_score(model, X_train, y_train,
                                 cv=cv, scoring='accuracy')
+    cv_results[name] = cv_scores
     print(f"\n  {name}")
-    print(f"    Fold scores : {[round(s, 4) for s in cv_scores]}")
+    print(f"    Fold scores : {[round(float(s), 4) for s in cv_scores]}")
     print(f"    Mean  ± Std : {cv_scores.mean():.4f} ± {cv_scores.std():.4f}")
 
 
@@ -439,8 +447,8 @@ for ax, metric in zip(axes, metrics):
     bars   = ax.bar(model_short, values, color=bar_colors, edgecolor='white',
                     linewidth=0.8, width=0.5)
     ax.set_title(metric, fontsize=11, fontweight='bold')
-    ax.set_ylim(0.75, 1.00)
-    ax.set_yticks(np.arange(0.75, 1.01, 0.05))
+    ax.set_ylim(0.60, 1.00)
+    ax.set_yticks(np.arange(0.60, 1.01, 0.05))
     ax.grid(axis='y', alpha=0.3)
     ax.tick_params(axis='x', labelsize=9)
     for bar, val in zip(bars, values):
@@ -460,7 +468,7 @@ print("Saved: plot_09_performance_comparison.png\n")
 print("── DEMO: PREDICT FOR A NEW PATIENT ─────────────────────")
 print("""
 Patient profile:
-  Age=55, Sex=1(Male), cp=3(Asymptomatic), trestbps=140,
+  Age=55, Sex=1(Male), cp=3, trestbps=140,
   chol=200, fbs=0, restecg=0, thalach=150, exang=1,
   oldpeak=2.5, slope=0, ca=1, thal=2
 """)
@@ -478,13 +486,10 @@ new_patient_enc = pd.get_dummies(new_patient_raw, columns=cat_cols, drop_first=T
 # Align columns with training data (add missing dummy columns as 0)
 new_patient_enc = new_patient_enc.reindex(columns=X.columns, fill_value=0)
 
-# Scale
-new_patient_scaled = scaler.transform(new_patient_enc)
-
-# Predict
+# Predict (each Pipeline scales the input itself)
 for name, model in models.items():
-    pred       = model.predict(new_patient_scaled)[0]
-    prob       = model.predict_proba(new_patient_scaled)[0][1]
+    pred       = model.predict(new_patient_enc)[0]
+    prob       = model.predict_proba(new_patient_enc)[0][1]
     diagnosis  = "HEART DISEASE DETECTED" if pred == 1 else "No Heart Disease"
     print(f"  {name:<25} → {diagnosis}  (probability: {prob:.2%})")
 
@@ -508,11 +513,11 @@ top_features_text = "\n".join(
 )
 
 print(f"""
-  Dataset   : UCI Heart Disease Dataset (n=303, 13 features)
+  Dataset   : UCI Heart Disease Dataset (n={len(df)} after de-duplication, 13 features)
   Task      : Binary Classification (Heart Disease: Yes/No)
 
   ┌──────────────────────────────────────────────────────┐
-  │  Best Model  :  {best_model_name:<36}│
+  │  Top ROC-AUC :  {best_model_name:<36}│
   │  Accuracy    :  {best['Accuracy']*100:.2f}%                                │
   │  Precision   :  {best['Precision']*100:.2f}%                                │
   │  Recall      :  {best['Recall']*100:.2f}%                                │
@@ -534,10 +539,16 @@ print(f"""
     plot_08_feature_importance.png
     plot_09_performance_comparison.png
 
+  Results:
+    Highest ROC-AUC  : {best_model_name} ({best['ROC-AUC']:.4f})
+    Highest accuracy : {most_accurate} ({results[most_accurate]['Accuracy']*100:.2f}%)
+    CV accuracy      : """ + ", ".join(f"{n} {s.mean():.3f}" for n, s in cv_results.items()) + f"""
+
   Recommendation:
-    {best_model_name} has the highest ROC-AUC ({best['ROC-AUC']:.4f}),
-    so it ranks patients by risk most reliably.
-    {most_accurate} has the highest accuracy ({results[most_accurate]['Accuracy']*100:.2f}%).
+    The three models are within a few test patients of each other
+    (the test set has only {len(y_test)} patients, so 1 patient = {100/len(y_test):.1f}%).
+    Logistic Regression is preferred for a clinical setting: it is as
+    accurate as the others and fully interpretable through its odds ratios.
 """)
 
 print("=" * 60)

@@ -6,22 +6,29 @@ Predicts whether a patient has **heart disease** from 13 clinical measurements, 
 
 ## 📌 Highlights
 
-- Dataset: **UCI Heart Disease** (Cleveland), **303 patients** and 13 features
-- Full pipeline: EDA → median imputation → one-hot encoding → scaling → stratified 80/20 split
+- Dataset: **UCI Heart Disease** (Cleveland), **303 patients** (302 after removing 1 duplicate) and 13 features
+- Full pipeline: EDA → de-duplication → median imputation → one-hot encoding → stratified 80/20 split → **scikit-learn `Pipeline` (StandardScaler + model)**
 - **Logistic Regression, Random Forest and SVM (RBF)**, tuned with GridSearchCV and checked with 5-fold stratified cross-validation
+- **Leakage-free evaluation:** the scaler sits inside each Pipeline, so in every CV fold it is fit on the training part only
+- **Interpretability:** Logistic Regression odds ratios plus Random Forest feature importance
 - **9 plots** for EDA and evaluation, plus an interactive prediction app
 
-## 📊 Results (test set, 61 patients)
+## 📊 Results
 
-| Model | Accuracy | Precision | Recall | F1 | ROC-AUC |
-|---|---|---|---|---|---|
-| **Logistic Regression** | **83.6%** | **81.1%** | **90.9%** | **85.7%** | 0.881 |
-| Random Forest | 77.0% | 74.4% | 87.9% | 80.6% | **0.917** |
-| SVM (RBF kernel) | 82.0% | 79.0% | 90.9% | 84.5% | 0.895 |
+Test set = 61 patients (28 no disease, 33 disease). CV = 5-fold stratified cross-validation on the 241 training patients.
 
-- **Logistic Regression** gives the best accuracy and F1.
-- **Random Forest** gives the best ROC-AUC, so it ranks patients by risk most reliably.
-- The most important features are **thalassemia type**, **ST depression (oldpeak)**, **number of major vessels (ca)** and **max heart rate (thalach)**.
+| Model | Accuracy | Precision | Recall | F1 | ROC-AUC | CV accuracy |
+|---|---|---|---|---|---|---|
+| **Logistic Regression** | **82.0%** | **80.6%** | **87.9%** | **84.1%** | 0.868 | 83.0% ± 6.0 |
+| Random Forest (50 trees, depth 5) | 73.8% | 71.8% | 84.8% | 77.8% | 0.881 | **83.8% ± 4.7** |
+| SVM (RBF, C=1) | 78.7% | 77.8% | 84.8% | 81.2% | **0.883** | 82.2% ± 5.8 |
+
+- **Logistic Regression** gives the best test accuracy, recall and F1. It misses only 4 of the 33 disease patients.
+- The ROC-AUCs (0.87–0.88) and CV accuracies (82–84%) are very close. With 61 test patients, one patient is 1.6%, so the models are **statistically similar**.
+- **Recommended model: Logistic Regression.** It's as good as the others and **fully interpretable**: every coefficient converts to an odds ratio a clinician can read.
+- The most important Random Forest features are **thalassemia type (thal)**, **ST depression (oldpeak)**, **number of major vessels (ca)** and **max heart rate (thalach)**.
+
+> **Data note:** this widely used Kaggle copy of the UCI data re-codes several columns compared with the original UCI file (e.g. `cp` is 0–3 instead of 1–4). Some relationships therefore point the opposite way from clinical expectation: in this file, the `target = 1` group has a *higher* max heart rate and *lower* ST depression. The original 920-patient UCI data would be the next step for validating the findings.
 
 | ROC curves | Model comparison |
 |---|---|

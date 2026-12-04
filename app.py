@@ -15,6 +15,7 @@ import warnings
 warnings.filterwarnings('ignore')
 
 from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
@@ -146,7 +147,8 @@ def load_and_train():
         urllib.request.urlretrieve(url, "heart.csv")
     df = pd.read_csv("heart.csv", encoding="utf-8-sig")
 
-    # Preprocessing
+    # Preprocessing (same steps as heart_disease_prediction.py)
+    df = df.drop_duplicates().reset_index(drop=True)
     df.fillna(df.median(numeric_only=True), inplace=True)
     cat_cols = ['cp', 'restecg', 'slope', 'thal']
     df_enc = pd.get_dummies(df, columns=cat_cols, drop_first=True)
@@ -158,34 +160,25 @@ def load_and_train():
         X, y, test_size=0.2, stratify=y, random_state=42
     )
 
-    scaler = StandardScaler()
-    X_train_s = scaler.fit_transform(X_train)
-    X_test_s  = scaler.transform(X_test)
+    # Each model is a Pipeline, so the scaler is fit on training data only
+    # and is applied automatically at prediction time.
+    def make_pipeline(model):
+        return Pipeline([('scaler', StandardScaler()), ('model', model)])
 
-    # Train all 3 models
-    lr  = LogisticRegression(C=1.0, max_iter=1000, random_state=42)
-    rf  = RandomForestClassifier(n_estimators=100, random_state=42)
-    svm = SVC(kernel='rbf', C=1.0, gamma='scale', probability=True, random_state=42)
-
-    lr.fit(X_train_s,  y_train)
-    rf.fit(X_train_s,  y_train)
-    svm.fit(X_train_s, y_train)
-
-    # Accuracy on test set
-    acc = {
-        'Logistic Regression': round(accuracy_score(y_test, lr.predict(X_test_s))  * 100, 1),
-        'Random Forest':       round(accuracy_score(y_test, rf.predict(X_test_s))  * 100, 1),
-        'SVM (RBF)':           round(accuracy_score(y_test, svm.predict(X_test_s)) * 100, 1),
+    # Hyperparameters = the GridSearchCV winners from heart_disease_prediction.py
+    models = {
+        'Logistic Regression': make_pipeline(LogisticRegression(C=1.0, max_iter=1000, random_state=42)),
+        'Random Forest':       make_pipeline(RandomForestClassifier(n_estimators=50, max_depth=5, random_state=42)),
+        'SVM (RBF)':           make_pipeline(SVC(kernel='rbf', C=1.0, gamma='scale', probability=True, random_state=42)),
     }
-    auc = {
-        'Logistic Regression': round(roc_auc_score(y_test, lr.predict_proba(X_test_s)[:,1]),  3),
-        'Random Forest':       round(roc_auc_score(y_test, rf.predict_proba(X_test_s)[:,1]),  3),
-        'SVM (RBF)':           round(roc_auc_score(y_test, svm.predict_proba(X_test_s)[:,1]), 3),
-    }
+    acc, auc = {}, {}
+    for name, model in models.items():
+        model.fit(X_train, y_train)
+        acc[name] = round(accuracy_score(y_test, model.predict(X_test)) * 100, 1)
+        auc[name] = round(roc_auc_score(y_test, model.predict_proba(X_test)[:, 1]), 3)
 
     return {
-        'models':  {'Logistic Regression': lr, 'Random Forest': rf, 'SVM (RBF)': svm},
-        'scaler':  scaler,
+        'models':  models,
         'columns': X.columns.tolist(),
         'cat_cols': cat_cols,
         'acc':     acc,
@@ -208,8 +201,8 @@ with st.spinner("Loading dataset and training models... (first run takes ~15 sec
     data = load_and_train()
 
 models  = data['models']
-scaler  = data['scaler']
 columns = data['columns']
+top_model = max(data['acc'], key=data['acc'].get)   # highest test accuracy
 df_raw  = data['df']
 
 
@@ -220,7 +213,7 @@ with st.sidebar:
     st.markdown("### ⚙️ Model Selection")
     selected_model = st.selectbox(
         "Choose ML Algorithm:",
-        ['Random Forest', 'Logistic Regression', 'SVM (RBF)'],
+        ['Logistic Regression', 'Random Forest', 'SVM (RBF)'],
         index=0
     )
 
@@ -228,9 +221,9 @@ with st.sidebar:
     st.markdown("### 📊 Model Performance")
 
     for name in ['Logistic Regression', 'Random Forest', 'SVM (RBF)']:
-        icon = "🏆" if name == 'Random Forest' else "  "
+        icon = "🏆" if name == top_model else "  "
         st.markdown(f"""
-        <div style='background:#0F111A; border-left:3px solid {"#E63946" if name=="Random Forest" else "#00B4D8"};
+        <div style='background:#0F111A; border-left:3px solid {"#E63946" if name==top_model else "#00B4D8"};
                     padding:8px 12px; border-radius:4px; margin-bottom:8px;'>
             <div style='font-size:0.75rem; color:#8892A4;'>{icon} {name}</div>
             <div style='color:#FFFFFF; font-weight:700;'>
@@ -341,13 +334,13 @@ if predict_clicked:
     patient_enc = pd.get_dummies(patient_raw, columns=cat_cols, drop_first=True)
     patient_enc = patient_enc.reindex(columns=columns, fill_value=0)
 
-    # Scale
-    patient_scaled = scaler.transform(patient_enc)
+    # No manual scaling: each model's Pipeline scales the input itself
+    patient_X = patient_enc
 
     # Get prediction from selected model
     model      = models[selected_model]
-    prediction = model.predict(patient_scaled)[0]
-    probability = model.predict_proba(patient_scaled)[0][1]
+    prediction = model.predict(patient_X)[0]
+    probability = model.predict_proba(patient_X)[0][1]
 
     st.markdown("---")
     st.markdown("### 🩺 Prediction Result")
@@ -391,8 +384,8 @@ if predict_clicked:
     with res_col2:
         st.markdown("**All Models' Predictions:**")
         for name, mdl in models.items():
-            p    = mdl.predict(patient_scaled)[0]
-            prob = mdl.predict_proba(patient_scaled)[0][1]
+            p    = mdl.predict(patient_X)[0]
+            prob = mdl.predict_proba(patient_X)[0][1]
             icon = "🔴" if p == 1 else "🟢"
             active = "→ " if name == selected_model else "   "
             st.markdown(f"""
